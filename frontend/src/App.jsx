@@ -31,24 +31,44 @@ function StatusBar() {
 }
 
 function Products({ products }) {
+  const formatPrice = (price) =>
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(price);
+
   return (
-    <section>
-      <h2>Products</h2>
-      <table>
-        <thead>
-          <tr><th>ID</th><th>Name</th><th>Price</th><th>In stock</th></tr>
-        </thead>
-        <tbody>
-          {products.map((p) => (
-            <tr key={p.id}>
-              <td>{p.id}</td>
-              <td>{p.name}</td>
-              <td>{p.price}</td>
-              <td>{p.stock ?? '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <section className="panel">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">Catalog</p>
+          <h2>Products</h2>
+        </div>
+        <span className="count">{products.length} items</span>
+      </div>
+      {products.length === 0 ? (
+        <p className="empty-state">No products are available right now.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Product</th><th>Price</th><th>Availability</th></tr>
+            </thead>
+            <tbody>
+              {products.map((p) => (
+                <tr key={p.id}>
+                  <td><span className="product-name">{p.name}</span><span className="product-id">#{p.id}</span></td>
+                  <td className="price">{formatPrice(p.price)}</td>
+                  <td>
+                    {p.stock === undefined
+                      ? <span className="availability unknown">Unknown</span>
+                      : p.stock > 0
+                        ? <span className="availability in-stock">In stock · {p.stock}</span>
+                        : <span className="availability out">Out of stock</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
@@ -57,58 +77,100 @@ function OrderForm({ products, onOrdered }) {
   const [productId, setProductId] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (products.length > 0 && !products.some((p) => p.id === Number(productId))) {
+      setProductId(String(products[0].id));
+    }
+  }, [products, productId]);
+
+  const selected = products.find((p) => p.id === Number(productId));
+  const formatPrice = (price) =>
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(price);
 
   const submit = async (e) => {
     e.preventDefault();
+    setSubmitting(true);
+    setMessage('');
     try {
-      const order = await api.createOrder(Number(productId || products[0]?.id), Number(quantity));
-      setMessage(`Order #${order.id} placed, total ${order.total}`);
-      onOrdered();
+      const order = await api.createOrder(Number(productId), Number(quantity));
+      setMessage(`Order #${order.id} placed successfully · ${formatPrice(order.total)}`);
+      await onOrdered();
     } catch (err) {
       setMessage(`Failed: ${err.message}`);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <section>
-      <h2>Place an order</h2>
-      <form onSubmit={submit}>
-        <select value={productId} onChange={(e) => setProductId(e.target.value)}>
-          {products.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-        <input type="number" min="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
-        <button type="submit" disabled={products.length === 0}>Order</button>
+    <section className="panel order-panel">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">Checkout</p>
+          <h2>Place an order</h2>
+        </div>
+      </div>
+      <form onSubmit={submit} className="order-form">
+        <label>
+          <span>Product</span>
+          <select value={productId} onChange={(e) => setProductId(e.target.value)} disabled={products.length === 0}>
+            {products.map((p) => (
+              <option key={p.id} value={p.id} disabled={p.stock === 0}>
+                {p.name}{p.stock === 0 ? ' (out of stock)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Quantity</span>
+          <input type="number" min="1" max={selected?.stock || undefined} value={quantity}
+            onChange={(e) => setQuantity(e.target.value)} required step="1" />
+        </label>
+        <button type="submit" disabled={products.length === 0 || submitting || selected?.stock === 0}>
+          {submitting ? 'Placing order...' : 'Place order'}
+        </button>
       </form>
-      {message && <p>{message}</p>}
+      {message && <p className={message.startsWith('Failed') ? 'form-message error' : 'form-message success'}>{message}</p>}
     </section>
   );
 }
 
 function Orders({ orders }) {
+  const formatPrice = (price) =>
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(price);
+
   return (
-    <section>
-      <h2>Orders</h2>
+    <section className="panel">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">Recent activity</p>
+          <h2>Orders</h2>
+        </div>
+        <span className="count">{orders.length} orders</span>
+      </div>
       {orders.length === 0 ? (
-        <p>No orders yet.</p>
+        <p className="empty-state">No orders have been placed yet.</p>
       ) : (
-        <table>
-          <thead>
-            <tr><th>ID</th><th>Product</th><th>Qty</th><th>Total</th><th>Created</th></tr>
-          </thead>
-          <tbody>
-            {orders.map((o) => (
-              <tr key={o.id}>
-                <td>{o.id}</td>
-                <td>{o.productId}</td>
-                <td>{o.quantity}</td>
-                <td>{o.total}</td>
-                <td>{new Date(o.createdAt).toLocaleString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Order</th><th>Product</th><th>Qty</th><th>Total</th><th>Created</th></tr>
+            </thead>
+            <tbody>
+              {orders.map((o) => (
+                <tr key={o.id}>
+                  <td><span className="product-name">#{o.id}</span></td>
+                  <td>Product #{o.productId}</td>
+                  <td>{o.quantity}</td>
+                  <td className="price">{formatPrice(o.total)}</td>
+                  <td>{new Date(o.createdAt).toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

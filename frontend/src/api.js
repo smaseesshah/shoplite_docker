@@ -2,10 +2,15 @@
 // resolve "catalog" or "orders". nginx (or the Vite dev proxy) forwards these.
 
 async function request(path, options) {
-  const res = await fetch(path, options);
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
-  return body;
+  try {
+    const res = await fetch(path, options);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
+    return body;
+  } catch (err) {
+    if (err instanceof TypeError) throw new Error('Service is unreachable');
+    throw err;
+  }
 }
 
 export const api = {

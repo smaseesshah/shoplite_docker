@@ -7,6 +7,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 @RestController
 public class OrderController {
@@ -65,25 +67,53 @@ public class OrderController {
             product = catalog.get().uri("/products/{id}", req.productId()).retrieve().body(Map.class);
         } catch (HttpClientErrorException.NotFound e) {
             return error(HttpStatus.BAD_REQUEST, "unknown product " + req.productId());
+        } catch (HttpClientErrorException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(e.getResponseBodyAs(Map.class));
+        } catch (RestClientException e) {
+            log.error("catalog service unavailable", e);
+            return error(HttpStatus.BAD_GATEWAY, "catalog service unavailable");
         }
-        BigDecimal price = new BigDecimal(String.valueOf(product.get("price")));
+        if (product == null || product.get("price") == null) {
+            return error(HttpStatus.BAD_GATEWAY, "catalog returned an invalid product");
+        }
+
+        BigDecimal price;
+        try {
+            price = new BigDecimal(String.valueOf(product.get("price")));
+        } catch (NumberFormatException e) {
+            return error(HttpStatus.BAD_GATEWAY, "catalog returned an invalid price");
+        }
 
         // 2. Ask inventory to reserve the stock. Not enough -> pass inventory's 409 on.
         try {
             inventory.post().uri("/stock/reserve").body(req).retrieve().toBodilessEntity();
         } catch (HttpClientErrorException e) {
             return ResponseEntity.status(e.getStatusCode()).body(e.getResponseBodyAs(Map.class));
+        } catch (RestClientException e) {
+            log.error("inventory service unavailable", e);
+            return error(HttpStatus.BAD_GATEWAY, "inventory service unavailable");
         }
 
         // 3. Save the order and return the saved row.
         BigDecimal total = price.multiply(BigDecimal.valueOf(req.quantity()));
-        Order saved = db.queryForObject(
-                "INSERT INTO orders (product_id, quantity, total) VALUES (?, ?, ?) RETURNING *",
-                ORDER_ROW, req.productId(), req.quantity(), total);
+        Order saved;
+        try {
+            saved = db.queryForObject(
+                    "INSERT INTO orders (product_id, quantity, total) VALUES (?, ?, ?) RETURNING *",
+                    ORDER_ROW, req.productId(), req.quantity(), total);
+        } catch (DataAccessException e) {
+            log.error("failed to save order; releasing reserved stock", e);
+            releaseReservation(req);
+            return error(HttpStatus.INTERNAL_SERVER_ERROR, "could not save order");
+        }
 
         log.info("order {} created: product={} quantity={} total={}",
                 saved.id(), saved.productId(), saved.quantity(), saved.total());
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+    }
+
+    private void releaseReservation(OrderRequest req) {
+        inventory.post().uri("/stock/release").body(req).retrieve().toBodilessEntity();
     }
 
     private static ResponseEntity<Map<String, String>> error(HttpStatus status, String message) {

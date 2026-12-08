@@ -58,10 +58,19 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		if err := pool.Ping(r.Context()); err != nil {
+			log.Printf("health check: database unavailable: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"status": "degraded",
+				"error":  "database unavailable",
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /stock/{productId}", getStock(pool))
 	mux.HandleFunc("POST /stock/reserve", reserveStock(pool))
+	mux.HandleFunc("POST /stock/release", releaseStock(pool))
 
 	srv := &http.Server{Addr: ":" + port, Handler: logRequests(mux)}
 
@@ -138,6 +147,31 @@ func reserveStock(pool *pgxpool.Pool) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, stockResponse{ProductID: req.ProductID, Quantity: left})
+	}
+}
+
+func releaseStock(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req reserveRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ProductID <= 0 || req.Quantity <= 0 {
+			writeError(w, http.StatusBadRequest, `body must be {"productId": int > 0, "quantity": int > 0}`)
+			return
+		}
+
+		var quantity int
+		err := pool.QueryRow(r.Context(),
+			`UPDATE stock SET quantity = quantity + $2
+			 WHERE product_id = $1
+			 RETURNING quantity`, req.ProductID, req.Quantity).Scan(&quantity)
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "no stock record for this product")
+			return
+		}
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, stockResponse{ProductID: req.ProductID, Quantity: quantity})
 	}
 }
 

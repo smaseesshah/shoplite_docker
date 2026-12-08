@@ -12,7 +12,12 @@ app.use((req, res, next) => {
 });
 
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok' });
+  db.query('SELECT 1')
+    .then(() => res.json({ status: 'ok' }))
+    .catch((err) => {
+      console.error(err);
+      res.status(503).json({ status: 'degraded', error: 'database unavailable' });
+    });
 });
 
 app.get('/products', async (req, res) => {
@@ -31,7 +36,8 @@ app.get('/products/:id', async (req, res) => {
 
 app.post('/products', async (req, res) => {
   const { name, price } = req.body || {};
-  if (typeof name !== 'string' || name.trim() === '' || typeof price !== 'number' || price < 0) {
+  if (typeof name !== 'string' || name.trim() === '' ||
+      typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
     return res.status(400).json({ error: 'body must be {"name": string, "price": number >= 0}' });
   }
 
