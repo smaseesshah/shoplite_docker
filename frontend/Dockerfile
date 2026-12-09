@@ -12,7 +12,7 @@ FROM nginx:alpine-slim
 RUN rm -rf /usr/share/nginx/html/* && \
     mkdir -p /var/cache/nginx /var/run/nginx && \
     chown -R nginx:nginx /var/cache/nginx /var/run/nginx /usr/share/nginx/html /etc/nginx/conf.d && \
-    sed -i 's|/var/run/nginx.pid|/var/run/nginx/nginx.pid|g' /etc/nginx/nginx.conf && \
+    sed -i 's|/run/nginx.pid|/var/run/nginx/nginx.pid|g' /etc/nginx/nginx.conf && \
     sed -i '/^user\s\+nginx;/d' /etc/nginx/nginx.conf
 
 COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf

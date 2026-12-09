@@ -40,86 +40,64 @@ Do not commit `.env` or use the example password for a deployed environment.
 `shoplite.test`; requests with other host names are rejected by the proxy's
 default server.
 
-## Build images
+## Build and run with Docker
 
-Run these commands from the repository root. Each service has its own build
-context and `.dockerignore`.
+The Bash scripts are intended for Linux hosts such as EC2. There is no Docker
+Compose file. Copy [`.env.example`](.env.example) to `.env`, change the sample
+database password, and set `SERVER_NAME` to the host name you will use.
 
-```powershell
-docker build -t shoplite/catalog:local ./catalog-service
-docker build -t shoplite/inventory:local ./inventory-service
-docker build -t shoplite/orders:local ./order-service
-docker build -t shoplite/frontend:local ./frontend
-docker build -t shoplite/proxy:local ./proxy
+From the repository root, build all five application images with the same tag.
+`TAG` defaults to `latest`:
+
+```bash
+TAG="${TAG:-latest}"
+docker build -t "catalog:$TAG" ./catalog-service
+docker build -t "inventory:$TAG" ./inventory-service
+docker build -t "orders:$TAG" ./order-service
+docker build -t "frontend:$TAG" ./frontend
+docker build -t "proxy-gateway:$TAG" ./proxy
 ```
 
-The backend and frontend images use multi-stage builds so build tools and
-development dependencies are not copied into their runtime images. The
-catalog image installs production npm dependencies only. Catalog, inventory,
-orders, and frontend run as non-root users; the proxy uses the Nginx image's
-default process configuration.
+Start the stack:
 
-## Run locally with Docker (PowerShell)
-
-There is currently no Docker Compose file; these commands create the network
-and containers directly. Make sure `.env` exists and has a non-example
-password, then build the images using the commands above.
-
-Create a network and persistent database volume, then start PostgreSQL with
-the schema and sample data from `db/init.sql`:
-
-```powershell
-docker network create shoplite
-docker volume create shoplite-db
-$initSql = (Resolve-Path .\db\init.sql).Path
-docker run -d --name postgres --network shoplite --env-file .env -p 5432:5432 `
-  --mount "type=volume,source=shoplite-db,target=/var/lib/postgresql/data" `
-  --mount "type=bind,source=$initSql,target=/docker-entrypoint-initdb.d/10-init.sql,readonly" `
-  postgres:17-alpine
+```bash
+TAG="$TAG" ./scripts/up.sh
 ```
 
-Wait for the database to accept connections:
+`up.sh` creates `edge-net`, `frontend-net`, and the internal `backend-net`
+when missing, and creates the persistent `pgdata` volume when missing. It
+replaces the six named containers and starts them in dependency order:
+PostgreSQL, catalog and inventory, orders, frontend, then proxy. Each container
+uses the `unless-stopped` restart policy. The script waits up to 60 seconds
+for each healthcheck; if a container becomes unhealthy or times out, it prints
+the last 20 log lines and exits. Only the proxy publishes a host port (`80`).
 
-```powershell
-do {
-  Start-Sleep -Seconds 2
-  docker exec postgres pg_isready -U shop -d shopdb
-} until ($LASTEXITCODE -eq 0)
+To run a different image tag, build all five images with that tag and pass it
+to the script:
+
+```bash
+TAG=v1 ./scripts/up.sh
 ```
 
-Start the application services on the same network:
+The frontend listens on `8080` inside the `frontend-net`; the proxy listens
+on `80` and forwards to it. The `.env.example` host is `shoplite.test`. Point
+that name at the EC2 host in your client machine's hosts file, then browse to
+`http://shoplite.test`.
 
-```powershell
-docker run -d --name catalog --network shoplite --env-file .env shoplite/catalog:local
-docker run -d --name inventory --network shoplite --env-file .env shoplite/inventory:local
-docker run -d --name orders --network shoplite --env-file .env shoplite/orders:local
-docker run -d --name frontend --network shoplite shoplite/frontend:local
-docker run -d --name proxy --network shoplite --env-file .env -p 80:80 shoplite/proxy:local
+Stop and remove the containers and networks while preserving database data:
+
+```bash
+./scripts/down.sh
 ```
 
-The init SQL runs only when PostgreSQL initializes an empty data volume. The
-`shoplite-db` volume preserves data when containers are removed.
+To also delete the PostgreSQL data volume, opt in explicitly:
 
-To open the app in a browser, add this entry to your system hosts file:
-
-```text
-127.0.0.1 shoplite.test
+```bash
+./scripts/down.sh --purge
 ```
 
-Then visit `http://shoplite.test`. Alternatively, test without changing the
-hosts file:
-
-```powershell
-curl.exe --resolve shoplite.test:80:127.0.0.1 http://shoplite.test/
-curl.exe --resolve shoplite.test:80:127.0.0.1 http://shoplite.test/api/catalog/products
-```
-
-To stop and remove the containers while keeping database data:
-
-```powershell
-docker rm -f proxy frontend orders inventory catalog postgres
-docker network rm shoplite
-```
+The database initializer runs only when PostgreSQL initializes an empty
+`pgdata` volume.
 
 ## API
 
