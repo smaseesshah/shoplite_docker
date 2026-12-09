@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
-TAG="${TAG:-latest}"
+TAG="${TAG:-1.0.0}"
 
 fail() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -144,7 +144,7 @@ docker create \
   --health-timeout 3s \
   --health-start-period 5s \
   --health-retries 12 \
-  postgres:17-alpine >/dev/null
+  postgres:17.12-alpine3.25 >/dev/null
 docker start postgres >/dev/null
 wait_for_health postgres
 

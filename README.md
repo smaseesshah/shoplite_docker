@@ -13,7 +13,7 @@ shows recent orders. It is not configured as a public production deployment.
 | Catalog | `catalog-service/` | 3000 | Node.js and Express API; owns products. |
 | Inventory | `inventory-service/` | 8081 | Go API; owns stock and handles reservations. |
 | Orders | `order-service/` | 8082 | Java 21 and Spring Boot API; coordinates orders. |
-| PostgreSQL | `postgres:17-alpine` | 5432 | Shared local database for products, stock, and orders. |
+| PostgreSQL | `postgres:17.12-alpine3.25` | 5432 | Shared local database for products, stock, and orders. |
 
 The request path is:
 
@@ -47,10 +47,10 @@ Compose file. Copy [`.env.example`](.env.example) to `.env`, change the sample
 database password, and set `SERVER_NAME` to the host name you will use.
 
 From the repository root, build all five application images with the same tag.
-`TAG` defaults to `latest`:
+`TAG` defaults to the current application version, `1.0.0`:
 
 ```bash
-TAG="${TAG:-latest}"
+TAG="${TAG:-1.0.0}"
 docker build -t "catalog:$TAG" ./catalog-service
 docker build -t "inventory:$TAG" ./inventory-service
 docker build -t "orders:$TAG" ./order-service
@@ -61,7 +61,7 @@ docker build -t "proxy-gateway:$TAG" ./proxy
 Start the stack:
 
 ```bash
-TAG="$TAG" ./scripts/up.sh
+./scripts/up.sh
 ```
 
 `up.sh` creates `edge-net`, `frontend-net`, and the internal `backend-net`
@@ -97,7 +97,9 @@ To also delete the PostgreSQL data volume, opt in explicitly:
 ```
 
 The database initializer runs only when PostgreSQL initializes an empty
-`pgdata` volume.
+`pgdata` volume. The image is pinned to the latest PostgreSQL 17 patch to keep
+existing volume data compatible; moving to PostgreSQL 18 requires a database
+upgrade or dump-and-restore first.
 
 ## API
 
@@ -118,7 +120,8 @@ creation time. The frontend displays prices in INR.
 
 ## Local development without Docker
 
-Requirements: PostgreSQL 17, Node.js 22 or newer, Go 1.26, Java 21, and Maven.
+Requirements: PostgreSQL 17.12, Node.js 26.15.0, Go 1.26.12, Java 21, and
+Maven 3.9.16.
 Create a local database named `shopdb` owned by user `shop`, then apply
 `db/init.sql`. In each backend's PowerShell terminal, set the database
 connection variables (use your local password):

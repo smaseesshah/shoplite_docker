@@ -1,4 +1,4 @@
-FROM node:22-alpine AS builder
+FROM node:26.15.0-alpine3.25 AS builder
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ RUN npm ci
 COPY . .
 RUN npm run build && rm -rf dist/**/*.map
 
-FROM nginx:alpine-slim
+FROM nginx:1.29.8-alpine3.23-slim
 
 RUN rm -rf /usr/share/nginx/html/* && \
     mkdir -p /var/cache/nginx /var/run/nginx && \

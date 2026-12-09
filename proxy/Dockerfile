@@ -1,4 +1,4 @@
-FROM nginx:alpine-slim
+FROM nginx:1.29.8-alpine3.23-slim
 
 RUN rm -f /etc/nginx/conf.d/default.conf
 

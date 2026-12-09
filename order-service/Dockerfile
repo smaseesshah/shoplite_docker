@@ -1,4 +1,4 @@
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9.16-eclipse-temurin-21 AS build
 WORKDIR /app
 
 COPY pom.xml .
@@ -7,7 +7,7 @@ COPY src ./src
 RUN mvn clean package -DskipTests -B \
     && rm -rf /root/.m2/repository
 
-FROM bellsoft/liberica-runtime-container:jre-21-slim-musl
+FROM bellsoft/liberica-runtime-container:jre-21.0.13.1-slim-musl
 WORKDIR /app
 
 RUN addgroup -S spring && adduser -S spring -G spring
