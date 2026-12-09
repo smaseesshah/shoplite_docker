@@ -7,7 +7,7 @@ RUN npm ci
 COPY . .
 RUN npm run build && rm -rf dist/**/*.map
 
-FROM nginx:1.27-alpine-slim
+FROM nginx:alpine-slim
 
 RUN rm -rf /usr/share/nginx/html/* && \
     mkdir -p /var/cache/nginx /var/run/nginx && \

@@ -4,12 +4,10 @@ RUN rm -f /etc/nginx/conf.d/default.conf
 
 COPY templates/default.conf.template /etc/nginx/templates/default.conf.template
 
-# Default environment variables for upstream hosts/ports (override in docker-compose or K8s)
-ENV FRONTEND_HOST=frontend \
-    FRONTEND_PORT=80 \
-    API_HOST=api \
-    API_PORT=3000 \
-    NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx/conf.d
+ENV SERVER_NAME=localhost
+ENV FRONTEND_HOST=frontend
+ENV FRONTEND_PORT=8080
+ENV NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx/conf.d
 
 EXPOSE 80
 
