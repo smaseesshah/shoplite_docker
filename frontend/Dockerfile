@@ -5,21 +5,23 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci
 COPY . .
-RUN npm run build
+RUN npm run build && rm -rf dist/**/*.map
 
+FROM nginx:1.27-alpine-slim
 
-FROM nginxinc/nginx-unprivileged:stable-alpine
+RUN rm -rf /usr/share/nginx/html/* && \
+    mkdir -p /var/cache/nginx /var/run/nginx && \
+    chown -R nginx:nginx /var/cache/nginx /var/run/nginx /usr/share/nginx/html /etc/nginx/conf.d && \
+    sed -i 's|/var/run/nginx.pid|/var/run/nginx/nginx.pid|g' /etc/nginx/nginx.conf && \
+    sed -i '/^user\s\+nginx;/d' /etc/nginx/nginx.conf
 
-USER root
-RUN rm -rf /usr/share/nginx/html/*
+COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder --chown=101:101 /app/dist /usr/share/nginx/html
-
-USER 101
-EXPOSE 80
+USER nginx
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://127.0.0 || exit 1
+  CMD wget -q --spider http://127.0.0.1:8080/ || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]
