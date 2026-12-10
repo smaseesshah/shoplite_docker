@@ -30,10 +30,11 @@ inventory to release the reserved quantity.
 
 ## Configuration
 
-Copy [`.env.example`](.env.example) to `.env` and replace the example database
-password before starting the containers. The values in `.env.example` are for
-a local Docker network: backend services resolve PostgreSQL by the container
-name `postgres`.
+If `.env` does not exist, copy [`.env.example`](.env.example) to `.env`.
+Otherwise, keep your existing `.env` and add or update the required entries
+yourself. Replace the example database password before starting the containers.
+The values in `.env.example` are for a local Docker network: backend services
+resolve PostgreSQL by the container name `postgres`.
 Do not commit `.env` or use the example password for a deployed environment.
 
 `SERVER_NAME` is the host name accepted by the proxy. The provided value is
@@ -43,8 +44,8 @@ default server.
 ## Build and run with Docker
 
 The Bash scripts are intended for Linux hosts such as EC2. There is no Docker
-Compose file. Copy [`.env.example`](.env.example) to `.env`, change the sample
-database password, and set `SERVER_NAME` to the host name you will use.
+Compose file. Configure `.env` as described above, change the sample database
+password, and set `SERVER_NAME` to the host name you will use.
 
 From the repository root, build all five application images with the same tag.
 `TAG` defaults to the current application version, `1.0.0`:
@@ -100,6 +101,126 @@ The database initializer runs only when PostgreSQL initializes an empty
 `pgdata` volume. The image is pinned to the latest PostgreSQL 17 patch to keep
 existing volume data compatible; moving to PostgreSQL 18 requires a database
 upgrade or dump-and-restore first.
+
+## Push images to Amazon ECR
+
+[`scripts/push-to-ecr.sh`](scripts/push-to-ecr.sh) builds and pushes the five
+ShopLite application images: catalog, inventory, orders, frontend, and proxy.
+PostgreSQL is not copied to ECR; it remains the versioned official
+`postgres:17.12-alpine3.25` image pulled from Docker Hub.
+
+### Configure Docker and AWS
+
+1. Use Bash on Linux/EC2 (or WSL), [Docker Engine](https://docs.docker.com/engine/install/),
+   [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
+   and Git. Start Docker and verify the daemon is reachable:
+
+   ```bash
+   sudo systemctl start docker
+   docker version
+   docker info
+   ```
+
+   If your user does not have permission to access Docker, use the appropriate
+   host setup or run Docker commands with `sudo`.
+2. Configure AWS credentials without putting access keys in `.env`.
+   On EC2, attach an IAM instance role to the instance. For local use, configure
+   AWS IAM Identity Center and select the profile:
+
+   ```bash
+   aws configure sso
+   aws sso login --profile shoplite
+   export AWS_PROFILE=shoplite
+   aws sts get-caller-identity
+   ```
+
+   The identity's 12-digit account ID must match `AWS_ACCOUNT_ID` in `.env`.
+3. If you have not created `.env`, copy the example and edit it. If `.env`
+   already exists, preserve it and add/update these entries without overwriting
+   its database settings:
+
+   ```dotenv
+   AWS_REGION=us-east-1
+   AWS_ACCOUNT_ID=123456789012
+   ECR_REPOSITORY_PREFIX=shoplite
+   IMAGE_TAG=auto
+   DOCKER_PLATFORM=linux/amd64
+   CATALOG_IMAGE_NAME=catalog
+   INVENTORY_IMAGE_NAME=inventory
+   ORDERS_IMAGE_NAME=orders
+   FRONTEND_IMAGE_NAME=frontend
+   PROXY_IMAGE_NAME=proxy-gateway
+   ```
+
+   Replace the example account ID and region with your AWS values. `IMAGE_TAG=auto`
+   uses the current Git commit SHA; commit the code you intend to publish first.
+   The script refuses automatic tagging when the Git checkout has uncommitted
+   changes. Choose an explicit unique tag if you intentionally need to publish
+   an uncommitted working tree.
+   You can instead set a unique tag such as `v1.0.1`. ECR tags are made immutable,
+   so use a new tag for new code. Keep `linux/amd64` for most EC2 instances; use
+   `linux/arm64` for Graviton instances.
+
+The script checks Docker access and the active AWS account, logs Docker into
+ECR, creates missing repositories, enables scan-on-push and immutable tags,
+builds the images for `DOCKER_PLATFORM`, then pushes them. New repositories use
+AES-256 encryption. The AWS identity needs `sts:GetCallerIdentity`,
+`ecr:GetAuthorizationToken`, `ecr:DescribeRepositories`, `ecr:CreateRepository`,
+`ecr:PutImageTagMutability`, `ecr:PutImageScanningConfiguration`,
+`ecr:DescribeImages`, `ecr:BatchCheckLayerAvailability`,
+`ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`,
+`ecr:CompleteLayerUpload`, and `ecr:PutImage`. `ecr:GetAuthorizationToken`
+requires `Resource: "*"`.
+
+### Build and push
+
+From the repository root, run:
+
+```bash
+./scripts/push-to-ecr.sh
+```
+
+The script prints the tag and each ECR image URI. Verify the pushed tags in the
+AWS Console or with the AWS CLI, replacing the region and prefix:
+
+```bash
+aws ecr describe-images \
+  --region us-east-1 \
+  --repository-name shoplite/catalog \
+  --query 'imageDetails[].imageTags[]' \
+  --output table
+```
+
+Repeat with `inventory`, `orders`, `frontend`, and `proxy`. On the EC2 host that
+will run the application, attach an IAM role with ECR pull access, configure
+the same region/account/prefix values, and use the exact tag printed by the
+push script:
+
+```bash
+AWS_REGION=us-east-1
+AWS_ACCOUNT_ID=123456789012
+ECR_REPOSITORY_PREFIX=shoplite
+IMAGE_TAG=paste-the-tag-printed-by-the-push-script
+ECR_REGISTRY="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+
+aws ecr get-login-password --region "$AWS_REGION" |
+  docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
+for mapping in "catalog catalog" "inventory inventory" "orders orders" \
+  "frontend frontend" "proxy proxy-gateway"; do
+  read -r repository local_name <<< "$mapping"
+  remote_image="${ECR_REGISTRY}/${ECR_REPOSITORY_PREFIX}/${repository}:${IMAGE_TAG}"
+  docker pull "$remote_image"
+  docker tag "$remote_image" "${local_name}:${IMAGE_TAG}"
+done
+
+TAG="$IMAGE_TAG" ./scripts/up.sh
+```
+
+Change the example account, region, prefix, and tag to the values used when
+pushing. If you customized the local image names in `.env`, update the
+`local_name` values in the loop to match. The startup script still requires the
+application `.env` file and uses its database settings.
 
 ## API
 

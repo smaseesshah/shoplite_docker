@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+case "$SCRIPT_PATH" in
+  */*) ;;
+  *) SCRIPT_PATH="./$SCRIPT_PATH" ;;
+esac
+SCRIPT_DIR="$(cd -- "${SCRIPT_PATH%/*}" && pwd)"
+ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
 TAG="${TAG:-1.0.0}"
 
@@ -15,12 +21,57 @@ command -v docker >/dev/null 2>&1 || fail "Docker is required."
 [[ -f "$ROOT_DIR/db/init.sql" ]] || fail "Missing database initializer at db/init.sql."
 [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || fail "Invalid Docker image tag: $TAG"
 
+load_local_image_names() {
+  local line key value first last
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+
+    key="${line%%=*}"
+    key="${key//[[:space:]]/}"
+    case "$key" in
+      CATALOG_IMAGE_NAME|INVENTORY_IMAGE_NAME|ORDERS_IMAGE_NAME|FRONTEND_IMAGE_NAME|PROXY_IMAGE_NAME)
+        value="${line#*=}"
+        if (( ${#value} >= 2 )); then
+          first="${value:0:1}"
+          last="${value: -1}"
+          if [[ ( "$first" == '"' && "$last" == '"' ) || ( "$first" == "'" && "$last" == "'" ) ]]; then
+            value="${value:1:${#value}-2}"
+          fi
+        fi
+        if [[ -z "${!key:-}" ]]; then
+          printf -v "$key" '%s' "$value"
+        fi
+        ;;
+    esac
+  done < "$ENV_FILE"
+}
+
+load_local_image_names
+
+CATALOG_IMAGE_NAME="${CATALOG_IMAGE_NAME:-catalog}"
+INVENTORY_IMAGE_NAME="${INVENTORY_IMAGE_NAME:-inventory}"
+ORDERS_IMAGE_NAME="${ORDERS_IMAGE_NAME:-orders}"
+FRONTEND_IMAGE_NAME="${FRONTEND_IMAGE_NAME:-frontend}"
+PROXY_IMAGE_NAME="${PROXY_IMAGE_NAME:-proxy-gateway}"
+
+for image_name in \
+  "$CATALOG_IMAGE_NAME" \
+  "$INVENTORY_IMAGE_NAME" \
+  "$ORDERS_IMAGE_NAME" \
+  "$FRONTEND_IMAGE_NAME" \
+  "$PROXY_IMAGE_NAME"; do
+  [[ "$image_name" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]] || fail "Invalid local image name: $image_name"
+done
+
 images=(
-  "catalog:$TAG"
-  "inventory:$TAG"
-  "orders:$TAG"
-  "frontend:$TAG"
-  "proxy-gateway:$TAG"
+  "$CATALOG_IMAGE_NAME:$TAG"
+  "$INVENTORY_IMAGE_NAME:$TAG"
+  "$ORDERS_IMAGE_NAME:$TAG"
+  "$FRONTEND_IMAGE_NAME:$TAG"
+  "$PROXY_IMAGE_NAME:$TAG"
 )
 
 for image in "${images[@]}"; do
@@ -148,15 +199,15 @@ docker create \
 docker start postgres >/dev/null
 wait_for_health postgres
 
-start_backend catalog "catalog:$TAG"
-start_backend inventory "inventory:$TAG"
-start_backend orders "orders:$TAG"
+start_backend catalog "$CATALOG_IMAGE_NAME:$TAG"
+start_backend inventory "$INVENTORY_IMAGE_NAME:$TAG"
+start_backend orders "$ORDERS_IMAGE_NAME:$TAG"
 
 docker create \
   --name frontend \
   --network frontend-net \
   --restart unless-stopped \
-  "frontend:$TAG" >/dev/null
+  "$FRONTEND_IMAGE_NAME:$TAG" >/dev/null
 docker start frontend >/dev/null
 wait_for_health frontend
 
@@ -166,7 +217,7 @@ docker create \
   --restart unless-stopped \
   --env-file "$ENV_FILE" \
   --publish 80:80 \
-  "proxy-gateway:$TAG" >/dev/null
+  "$PROXY_IMAGE_NAME:$TAG" >/dev/null
 docker network connect frontend-net proxy-gateway
 docker start proxy-gateway >/dev/null
 wait_for_health proxy-gateway
